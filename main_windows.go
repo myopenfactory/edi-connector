@@ -68,26 +68,36 @@ func (s *service) Execute(args []string, r <-chan svc.ChangeRequest, status chan
 		return false, 1
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// done carries the result of the connector: nil when it shuts down
+	// normally, an error when it died (panic or failed run). Execute waits
+	// for it, so the service only reports stopped after the connector is
+	// really gone.
+	done := make(chan error, 1)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				stack := string(debug.Stack())
 				logger.Error("client panic", "value", r, "stack", stack)
+				done <- fmt.Errorf("client panic: %v", r)
 			}
 		}()
 		if err := connector.Run(ctx); err != nil {
 			logger.Error("error while running client", "error", err)
+			done <- err
+			return
 		}
-		cancel()
+		done <- nil
 	}()
 	const cmdsAccepted = svc.AcceptStop | svc.AcceptShutdown
 	deadline := 5 * time.Second
 	status <- svc.Status{State: svc.Running, Accepts: cmdsAccepted, WaitHint: uint32(deadline.Seconds()) * 1000}
 	for {
 		select {
-		case <-ctx.Done():
-			if ctx.Err() != nil {
-				logger.Error("context with error closed: %w", "error", ctx.Err())
+		case err := <-done:
+			if err != nil {
+				logger.Error("connector stopped with error, stopping service")
 				return false, 1
 			}
 			return false, 0
