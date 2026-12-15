@@ -100,11 +100,15 @@ flags:
 		return
 	}
 	if isWindowsService() {
-		err := serviceRun(*configFile, *logLevel)
-		if err != nil {
-			fmt.Println()
+		// serviceRun returns when the windows service control manager already
+		// reported the service as stopped. The connector must not continue as
+		// an untracked process in this case, it would keep working and hold
+		// its port while the service shows as stopped.
+		if err := serviceRun(*configFile, *logLevel); err != nil {
+			fmt.Println(err)
 			os.Exit(1)
 		}
+		return
 	}
 	if err := execute(*configFile, *logLevel); err != nil {
 		fmt.Println(err)
